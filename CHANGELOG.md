@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented here.
 
-## [Unreleased]
+## [0.2.3] - Credentials are sent only where they were meant to go
 
 - **Credentials are sent only where they were meant to go:** `logout` and the revocation of a refresh token now refuse plain http to another host like the login does (`HYDRA_CLI_ALLOW_INSECURE=1` is still the way out), and a request that carries a token or a body no longer follows a redirect.
 - **`flash-all` sends what the image was signed with:** `--header` or `--header-file` (the `<image>.hdr2` of a release), or `--rollback-counter` and `--key-id`; `--signature-file` also takes the 64 bytes of `<image>.sig2`. The boards of format 2 refuse an update without them.
