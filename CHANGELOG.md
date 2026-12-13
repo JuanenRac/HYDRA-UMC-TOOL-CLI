@@ -2,6 +2,10 @@
 
 All notable changes to this project are documented here.
 
+## [Unreleased]
+
+- **No workflow runs on a timer any more:** the scheduled triggers (and the notice sent to the central dashboard, where there was one) are removed, so GitHub Actions only works on the software of this repository when it changes or when a person starts it.
+
 ## [0.2.3] - Credentials are sent only where they were meant to go
 
 - **Credentials are sent only where they were meant to go:** `logout` and the revocation of a refresh token now refuse plain http to another host like the login does (`HYDRA_CLI_ALLOW_INSECURE=1` is still the way out), and a request that carries a token or a body no longer follows a redirect.
