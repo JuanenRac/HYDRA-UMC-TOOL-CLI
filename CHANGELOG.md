@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- **Tests for the gaps of `hydra-sign` and `redact`:** keys of another type (EC) and files that are not keys, a missing or unwritable `.sha256`/`.sig`, an empty digest file, a signature of the wrong length, whitespace around a signature, unknown flags, and the JSON/line redaction of booleans, nulls, every number kind, string lists, nested values, empty containers, and a PEM block cut over several lines.
+
 ### Changed
 
 - The name and e-mail of the author are now in the file headers.
