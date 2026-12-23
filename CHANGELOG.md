@@ -4,10 +4,15 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- **Tests for the gaps of `hydra-sign` and `redact`:** keys of another type (EC) and files that are not keys, a missing or unwritable `.sha256`/`.sig`, an empty digest file, a signature of the wrong length, whitespace around a signature, unknown flags, and the JSON/line redaction of booleans, nulls, every number kind, string lists, nested values, empty containers, and a PEM block cut over several lines.
+
 ### Changed
 
-- The lock of the shared tools records the current text of `tools/status_lights.py` and `tools/universal_readme_check.py`.
+- The README in all eight languages states the measured number of automated tests.
 - The name and e-mail of the author are now in the file headers.
+- The lock of the shared tools records the current text of `tools/status_lights.py` and `tools/universal_readme_check.py`.
 
 ## [0.2.4] - Current shared tools and README, no scheduled workflows
 
