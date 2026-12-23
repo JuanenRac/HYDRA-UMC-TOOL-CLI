@@ -12,6 +12,7 @@ All notable changes to this project are documented here.
 
 - The README in all eight languages states the measured number of automated tests.
 - The name and e-mail of the author are now in the file headers.
+- The lock of the shared tools records the current text of `tools/status_lights.py` and `tools/universal_readme_check.py`.
 
 ## [0.2.4] - Current shared tools and README, no scheduled workflows
 
