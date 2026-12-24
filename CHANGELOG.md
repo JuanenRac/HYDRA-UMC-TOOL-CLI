@@ -14,6 +14,11 @@ All notable changes to this project are documented here.
 - The name and e-mail of the author are now in the file headers.
 - The lock of the shared tools records the current text of `tools/status_lights.py` and `tools/universal_readme_check.py`.
 
+### Fixed
+
+- **The secret redaction covers more formats:** `-P` of `mosquitto_pub`/`sub`, `sshpass -p`, `curl -u user:password`, passwords named in other languages, `wpa_psk`, `wifi_pass`, `auth_key`, `access_key`, `?key=` in an address, "the password is ..." and the keys of Google, Stripe, GitLab, HuggingFace and Telegram.
+- **The secret redaction leaves source code readable:** `token = open(path)`, `self.token = token`, a type annotation, a comparison and `"Bearer " + token` are no longer altered.
+
 ## [0.2.4] - Current shared tools and README, no scheduled workflows
 
 - **The shared project tool is refreshed:** `doctor` counts a CHANGELOG note written right under the version heading, and the ecosystem release check reports a clear problem when `repositories` is not a list.
