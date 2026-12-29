@@ -1,0 +1,27 @@
+{
+  "screens": [
+    {
+      "file": "status.png",
+      "alt": {
+        "en": "Status and doctor",
+        "es": "Estado y diagnóstico",
+        "fr": "État et diagnostic",
+        "it": "Stato e diagnosi",
+        "de": "Status und Diagnose",
+        "zh": "状态与诊断",
+        "ja": "ステータスと診断",
+        "pt": "Estado e diagnóstico"
+      },
+      "caption": {
+        "en": "`status` and `doctor` against a test server on the same computer.",
+        "es": "`status` y `doctor` contra un servidor de prueba en el mismo ordenador.",
+        "fr": "`status` et `doctor` face à un serveur de test sur le même ordinateur.",
+        "it": "`status` e `doctor` verso un server di prova sullo stesso computer.",
+        "de": "`status` und `doctor` gegen einen Testserver auf demselben Rechner.",
+        "zh": "`status` 和 `doctor` 连接同一台计算机上的测试服务器。",
+        "ja": "同じコンピューター上のテストサーバーに対する `status` と `doctor`。",
+        "pt": "`status` e `doctor` contra um servidor de teste no mesmo computador."
+      }
+    }
+  ]
+}
