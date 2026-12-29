@@ -178,7 +178,7 @@ only when the server publishes one.
 $ hydra-cli status
 server:      http://localhost:3000
 product:     HYDRA-UMC TEST
-hostname:    JUANEN
+hostname:    SIM-PC
 appVersion:  0.2.4
 remoteApiVersion: 2
 ```
