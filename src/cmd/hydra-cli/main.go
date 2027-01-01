@@ -153,7 +153,7 @@ func run(args []string) ExitCode {
 		}
 		return ExitOK
 	case "login":
-		if err := cmdLogin(os.Stdout, os.Stdin, args[1:]); err != nil {
+		if err := cmdLogin(os.Stdout, standardInput(), args[1:]); err != nil {
 			fmt.Fprintf(os.Stderr, "hydra-cli login: %v\n", err)
 			return exitCodeFor(err)
 		}
@@ -200,6 +200,12 @@ func run(args []string) ExitCode {
 			return exitCodeFor(err)
 		}
 		return ExitOK
+	case "stop-all-release":
+		if err := cmdStopAllRelease(os.Stdout, args[1:]); err != nil {
+			fmt.Fprintf(os.Stderr, "hydra-cli stop-all-release: %v\n", err)
+			return exitCodeFor(err)
+		}
+		return ExitOK
 	case "metrics":
 		if err := cmdMetrics(os.Stdout, args[1:]); err != nil {
 			fmt.Fprintf(os.Stderr, "hydra-cli metrics: %v\n", err)
@@ -225,7 +231,7 @@ func run(args []string) ExitCode {
 		}
 		return ExitOK
 	case "plan-simulate":
-		if err := cmdPlanSimulate(os.Stdout, os.Stdin, args[1:]); err != nil {
+		if err := cmdPlanSimulate(os.Stdout, standardInput(), args[1:]); err != nil {
 			fmt.Fprintf(os.Stderr, "hydra-cli plan-simulate: %v\n", err)
 			return exitCodeFor(err)
 		}
@@ -282,7 +288,7 @@ COMMANDS:
 	                      --json prints a structured report (checkId/severity/
 	                      status per check) instead of the DOCTOR=PASS line, for
 	                      scripts that need to act on individual results.
-    login [--user NAME] [--password-stdin] [--json]
+    login [--user NAME] [--password-stdin] [--totp-stdin] [--json]
     logout [--json]
                           Sign in once and keep the session in a file only you
                           can read (every later command uses it and renews it by
@@ -292,8 +298,11 @@ COMMANDS:
                           public /api/hydra-info only).
     fleet doctor --servers FILE [--json]
                           Run doctor against every server of a list at once.
-    stop <robot> [--json] Send the stop command to one robot.
+    stop <robot>... [--json]
+                          Send the stop command to the robots named.
     stop-all --yes        The global stop: every robot, valves and pumps off.
+    stop-all-release --yes
+                          Release the global stop (administrators).
     flash-all --image FILE --tier N --hardware-id N --image-version X.Y.Z [--slots 0-7] [--dry-run | --yes]
                           Flash one signed image to the boards of the slots, one by one.
     deploy [--updater CMD] [--apply --yes] [--json]

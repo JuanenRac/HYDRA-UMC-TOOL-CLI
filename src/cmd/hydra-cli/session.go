@@ -70,6 +70,8 @@ type liveLogin struct {
 	server  string
 	token   string
 	refresh string
+	// overSaved marks a login made because the server no longer took the saved session: it is used instead of that session.
+	overSaved bool
 }
 
 var liveLogins = struct {
@@ -183,13 +185,27 @@ type loginResult struct {
 	Role         string `json:"role"`
 }
 
-// signIn is POST /api/login with the error mapping every login uses.
-func signIn(client *http.Client, server, user, password string) (loginResult, error) {
-	status, body, err := postJSON(client, server, "/api/login", map[string]string{"username": user, "password": password})
+// signIn is POST /api/login with the error mapping every login uses. totp is the second-factor code ("" when none was given).
+func signIn(client *http.Client, server, user, password, totp string) (loginResult, error) {
+	payload := map[string]string{"username": user, "password": password}
+	if totp != "" {
+		payload["totp"] = totp
+	}
+	status, body, err := postJSON(client, server, "/api/login", payload)
 	if err != nil {
 		return loginResult{}, err
 	}
+	var factor struct {
+		Required bool `json:"totpRequired"`
+	}
+	_ = json.Unmarshal(body, &factor)
 	switch {
+	case factor.Required && status == http.StatusTooManyRequests:
+		return loginResult{}, newCliError(ExitServerError, fmt.Errorf("%s refuses second-factor codes for %s for a while (too many wrong ones): wait and retry", server, user))
+	case factor.Required && status == http.StatusUnauthorized && totp != "":
+		return loginResult{}, newCliError(ExitAuthError, fmt.Errorf("%s refused the second-factor code for %s: run the login again with a new code", server, user))
+	case factor.Required && status == http.StatusUnauthorized:
+		return loginResult{}, newCliError(ExitAuthError, fmt.Errorf("%s asks for a second-factor code for %s: sign in once with `hydra-cli login --totp-stdin` (a login with %s and %s alone cannot give one); later commands use the saved session", server, user, userEnv, passwordEnv))
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
 		return loginResult{}, newCliError(ExitAuthError, fmt.Errorf("%s refused the login for %s: check %s and %s", server, user, userEnv, passwordEnv))
 	case status == http.StatusTooManyRequests:
@@ -210,6 +226,12 @@ func resolveCredential(client *http.Client, server string) (credential, error) {
 	if token := strings.TrimSpace(os.Getenv(tokenEnv)); token != "" {
 		return credential{token: token, source: sourceEnvToken}, nil
 	}
+	liveLogins.mu.Lock()
+	replacement := liveLogins.items[loginKey(server, os.Getenv(userEnv))]
+	liveLogins.mu.Unlock()
+	if replacement != nil && replacement.overSaved {
+		return credential{token: replacement.token, source: sourceEnvLogin}, nil
+	}
 	if saved, ok := readSession(server); ok {
 		return credential{token: saved.Token, source: sourceSavedSession}, nil
 	}
@@ -223,7 +245,7 @@ func resolveCredential(client *http.Client, server string) (credential, error) {
 	if cached != nil {
 		return credential{token: cached.token, source: sourceEnvLogin}, nil
 	}
-	result, err := signIn(client, server, user, password)
+	result, err := signIn(client, server, user, password, "")
 	if err != nil {
 		return credential{}, err
 	}
@@ -250,51 +272,81 @@ func shouldRecover(status int, body []byte) bool {
 }
 
 // recoverCredential gets a new access token after the server refused the one used, when that is possible without
-// a person: a saved session is refreshed with its refresh token; a login of the environment is made again. A token
+// a person: a saved session is refreshed with its refresh token and, when that is no longer possible, replaced for this
+// process by a login with the user and password of the environment; a login of the environment is made again. A token
 // given in HYDRA_CLI_TOKEN is the operator's, and is never replaced.
 func recoverCredential(client *http.Client, server string, used credential) (credential, bool) {
 	switch used.source {
 	case sourceSavedSession:
-		saved, ok := readSession(server)
-		if !ok || saved.RefreshToken == "" {
-			return credential{}, false
+		if next, ok := refreshSession(client, server); ok {
+			return next, true
 		}
-		status, body, err := postJSON(client, server, "/api/refresh", map[string]string{"refreshToken": saved.RefreshToken})
-		if err != nil || status != http.StatusOK {
-			return credential{}, false
-		}
-		var result loginResult
-		if json.Unmarshal(body, &result) != nil || result.Token == "" {
-			return credential{}, false
-		}
-		saved.Token = result.Token
-		if result.RefreshToken != "" {
-			saved.RefreshToken = result.RefreshToken
-		}
-		saved.SavedAt = time.Now().UTC().Format(time.RFC3339)
-		if err := writeSession(saved); err != nil {
-			fmt.Fprintf(os.Stderr, "hydra-cli: warning: the refreshed session could not be saved: %v\n", err)
-		}
-		return credential{token: result.Token, source: sourceSavedSession}, true
+		return environmentLogin(client, server, true)
 	case sourceEnvLogin:
-		user, password := os.Getenv(userEnv), os.Getenv(passwordEnv)
-		if user == "" || password == "" {
-			return credential{}, false
-		}
-		result, err := signIn(client, server, user, password)
-		if err != nil {
-			return credential{}, false
-		}
-		liveLogins.mu.Lock()
-		if old := liveLogins.items[loginKey(server, user)]; old != nil && old.refresh != "" {
-			// the refresh token of the login that ran out is revoked with the others when the process ends
-			liveLogins.items[loginKey(server, user)+"\x00old"] = old
-		}
-		liveLogins.items[loginKey(server, user)] = &liveLogin{server: server, token: result.Token, refresh: result.RefreshToken}
-		liveLogins.mu.Unlock()
-		return credential{token: result.Token, source: sourceEnvLogin}, true
+		return environmentLogin(client, server, false)
 	}
 	return credential{}, false
+}
+
+// refreshSession renews the saved session with its refresh token.
+func refreshSession(client *http.Client, server string) (credential, bool) {
+	saved, ok := readSession(server)
+	if !ok || saved.RefreshToken == "" {
+		return credential{}, false
+	}
+	status, body, err := postJSON(client, server, "/api/refresh", map[string]string{"refreshToken": saved.RefreshToken})
+	if err != nil || status != http.StatusOK {
+		return credential{}, false
+	}
+	var result loginResult
+	if json.Unmarshal(body, &result) != nil || result.Token == "" {
+		return credential{}, false
+	}
+	saved.Token = result.Token
+	if result.RefreshToken != "" {
+		saved.RefreshToken = result.RefreshToken
+	}
+	saved.SavedAt = time.Now().UTC().Format(time.RFC3339)
+	if err := writeSession(saved); err != nil {
+		fmt.Fprintf(os.Stderr, "hydra-cli: warning: the refreshed session could not be saved: %v\n", err)
+	}
+	return credential{token: result.Token, source: sourceSavedSession}, true
+}
+
+// environmentLogin signs in with the user and password of the environment. overSaved says the saved session of the server
+// was refused; the file is left as it is.
+func environmentLogin(client *http.Client, server string, overSaved bool) (credential, bool) {
+	user, password := os.Getenv(userEnv), os.Getenv(passwordEnv)
+	if user == "" || password == "" {
+		return credential{}, false
+	}
+	result, err := signIn(client, server, user, password, "")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "hydra-cli: warning: could not sign in again: %v\n", err)
+		return credential{}, false
+	}
+	liveLogins.mu.Lock()
+	defer liveLogins.mu.Unlock()
+	if old := liveLogins.items[loginKey(server, user)]; old != nil {
+		overSaved = overSaved || old.overSaved
+		if old.refresh != "" {
+			// the refresh token of the login that ran out is revoked with the others when the process ends
+			liveLogins.items[loginKey(server, user)+"\x00old"+old.token] = &liveLogin{server: old.server, token: old.token, refresh: old.refresh}
+		}
+	}
+	liveLogins.items[loginKey(server, user)] = &liveLogin{server: server, token: result.Token, refresh: result.RefreshToken, overSaved: overSaved}
+	return credential{token: result.Token, source: sourceEnvLogin}, true
+}
+
+// preferSavedSession ends the replacement of a refused session: a new one was just saved.
+func preferSavedSession(server string) {
+	liveLogins.mu.Lock()
+	defer liveLogins.mu.Unlock()
+	for _, login := range liveLogins.items {
+		if login.server == server {
+			login.overSaved = false
+		}
+	}
 }
 
 // endSessions revokes the refresh tokens of the logins this process made with the environment's user and password,
@@ -316,13 +368,13 @@ func endSessions() {
 	}
 }
 
-// cmdLogin implements `hydra-cli login [--user NAME] [--password-stdin]`.
+// cmdLogin implements `hydra-cli login [--user NAME] [--password-stdin] [--totp-stdin]`.
 func cmdLogin(w io.Writer, in io.Reader, args []string) error {
 	server, timeout, rest, err := resolveTarget(args)
 	if err != nil {
 		return err
 	}
-	flags, err := parseFlagSetOrdered("login", rest, valueOpt("--user"), switchOpt("--password-stdin"), switchOpt("--json"))
+	flags, err := parseFlagSetOrdered("login", rest, valueOpt("--user"), switchOpt("--password-stdin"), switchOpt("--totp-stdin"), switchOpt("--json"))
 	if err != nil {
 		return err
 	}
@@ -334,18 +386,34 @@ func cmdLogin(w io.Writer, in io.Reader, args []string) error {
 		user = os.Getenv(userEnv)
 	}
 	password := os.Getenv(passwordEnv)
-	if fromStdin {
-		line, readErr := bufio.NewReader(io.LimitReader(in, 4096)).ReadString('\n')
+	// one reader for both: the password is the first line and the second-factor code the next
+	lines := bufio.NewReader(io.LimitReader(in, 4096))
+	readSecret := func(option, what string) (string, error) {
+		line, readErr := lines.ReadString('\n')
 		if readErr != nil && line == "" {
-			return newCliError(ExitUsageError, errors.New("--password-stdin: no password was read from the standard input"))
+			return "", newCliError(ExitUsageError, fmt.Errorf("%s: no %s was read from the standard input", option, what))
 		}
-		password = strings.TrimRight(line, "\r\n")
+		return strings.TrimRight(line, "\r\n"), nil
+	}
+	if fromStdin {
+		if password, err = readSecret("--password-stdin", "password"); err != nil {
+			return err
+		}
+	}
+	totp := ""
+	if flags.Bool("--totp-stdin") {
+		if totp, err = readSecret("--totp-stdin", "code"); err != nil {
+			return err
+		}
+		if totp = strings.TrimSpace(totp); totp == "" {
+			return newCliError(ExitUsageError, errors.New("--totp-stdin: the code is empty"))
+		}
 	}
 	if user == "" || password == "" {
 		return newCliError(ExitUsageError, fmt.Errorf("login needs a user (--user, or %s) and a password (%s, or --password-stdin)", userEnv, passwordEnv))
 	}
 	client := newClient(timeout)
-	result, err := signIn(&client, server, user, password)
+	result, err := signIn(&client, server, user, password, totp)
 	if err != nil {
 		return err
 	}
@@ -357,6 +425,7 @@ func cmdLogin(w io.Writer, in io.Reader, args []string) error {
 		}
 		return newCliError(ExitGeneralError, fmt.Errorf("the session could not be saved: %w", err))
 	}
+	preferSavedSession(server)
 	path, _ := sessionPath()
 	if jsonOutput {
 		return writeJSONResult(w, "login", true, map[string]any{"server": server, "role": result.Role, "session_file": path, "refresh_token_saved": result.RefreshToken != ""})

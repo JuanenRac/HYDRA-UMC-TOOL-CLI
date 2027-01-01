@@ -397,3 +397,69 @@ func TestACredentialIsNeverSentOverPlainHTTPToAnotherMachine(t *testing.T) {
 		t.Fatalf("login: err = %v", err)
 	}
 }
+
+// factorServer is a server whose account has a second factor, as HYDRA-UMC-SERVER answers it.
+func factorServer(t *testing.T) (*httptest.Server, *[]recorded) {
+	t.Helper()
+	return fakeServer(t, func(r *http.Request, rec recorded) (int, string) {
+		switch rec.Body["totp"] {
+		case nil:
+			return 401, `{"error":"A second-factor code is required","totpRequired":true}`
+		case "123456":
+			return 200, `{"token":"with-factor","refreshToken":"r","role":"admin"}`
+		}
+		return 401, `{"error":"Invalid credentials","totpRequired":true}`
+	})
+}
+
+func TestLoginWithASecondFactor(t *testing.T) {
+	clearCredentials(t)
+	srv, _ := factorServer(t)
+	t.Setenv(passwordEnv, "")
+	args := []string{"--server", srv.URL, "--user", "ana", "--password-stdin"}
+	err := cmdLogin(&bytes.Buffer{}, strings.NewReader("pw\n"), args)
+	if exitCodeFor(err) != ExitAuthError || !strings.Contains(err.Error(), "--totp-stdin") || strings.Contains(err.Error(), passwordEnv+"\n") {
+		t.Fatalf("without the code: %v", err)
+	}
+	err = cmdLogin(&bytes.Buffer{}, strings.NewReader("pw\n000000\n"), append(args, "--totp-stdin"))
+	if exitCodeFor(err) != ExitAuthError || !strings.Contains(err.Error(), "refused the second-factor code") {
+		t.Fatalf("with a wrong code: %v", err)
+	}
+	if err := cmdLogin(&bytes.Buffer{}, strings.NewReader("pw\n123456\n"), append(args, "--totp-stdin")); err != nil {
+		t.Fatal(err)
+	}
+	if saved, ok := readSession(srv.URL); !ok || saved.Token != "with-factor" {
+		t.Fatalf("%v %+v", ok, saved)
+	}
+}
+
+func TestARefusedSavedSessionFallsBackToTheEnvironmentLoginOnce(t *testing.T) {
+	clearCredentials(t)
+	logins := 0
+	srv, seen := fakeServer(t, func(r *http.Request, rec recorded) (int, string) {
+		switch rec.Path {
+		case "/api/refresh":
+			return 401, `{}`
+		case "/api/login":
+			logins++
+			return 200, `{"token":"fresh","refreshToken":"r2"}`
+		}
+		if r.Header.Get("Authorization") != "Bearer fresh" {
+			return 401, `{"error":"bad token"}`
+		}
+		return 200, `{}`
+	})
+	if err := writeSession(savedSession{Server: srv.URL, Token: "stale", RefreshToken: "dead"}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(userEnv, "ana")
+	t.Setenv(passwordEnv, "pw")
+	for i := 0; i < 2; i++ {
+		if err := cmdStop(&bytes.Buffer{}, []string{"--server", srv.URL, "1"}); err != nil {
+			t.Fatalf("stop %d: %v %+v", i, err, *seen)
+		}
+	}
+	if logins != 1 {
+		t.Fatalf("%d logins", logins)
+	}
+}

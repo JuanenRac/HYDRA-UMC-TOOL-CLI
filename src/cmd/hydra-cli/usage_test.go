@@ -42,7 +42,7 @@ func TestEveryCommandOfTheDispatcherHasAUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(source)
-	for _, name := range []string{"version", "status", "robots", "doctor", "claims", "claim", "release", "limits", "jog-arm", "jog", "table", "robot", "audit", "config", "shell", "completion", "login", "logout", "scan", "fleet", "stop", "stop-all", "flash-all", "deploy", "metrics", "manifest", "connections", "liveness", "ecosystem-health", "plan-simulate"} {
+	for _, name := range []string{"version", "status", "robots", "doctor", "claims", "claim", "release", "limits", "jog-arm", "jog", "table", "robot", "audit", "config", "shell", "completion", "login", "logout", "scan", "fleet", "stop", "stop-all", "stop-all-release", "flash-all", "deploy", "metrics", "manifest", "connections", "liveness", "ecosystem-health", "plan-simulate"} {
 		if !strings.Contains(text, `case "`+name+`"`) && name != "version" {
 			t.Fatalf("the dispatcher has no %q", name)
 		}
@@ -50,8 +50,8 @@ func TestEveryCommandOfTheDispatcherHasAUsage(t *testing.T) {
 			t.Fatalf("%q has no usage text", name)
 		}
 	}
-	if len(commandUsage) != 30 {
-		t.Fatalf("%d usage texts for 30 commands: %v", len(commandUsage), commandNames())
+	if len(commandUsage) != 31 {
+		t.Fatalf("%d usage texts for 31 commands: %v", len(commandUsage), commandNames())
 	}
 }
 

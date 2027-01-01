@@ -8,7 +8,10 @@ package main
 import (
 	"bytes"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -211,5 +214,65 @@ func TestCmdShell_ReportsAReadErrorInsteadOfEndingCleanly(t *testing.T) {
 	err := cmdShell(&out, failingReader{}, nil, func([]string) ExitCode { return ExitOK })
 	if err == nil || exitCodeFor(err) != ExitGeneralError {
 		t.Fatalf("want a general error for an unreadable input, got %v", err)
+	}
+}
+
+func TestShellNeverRunsTheLineOfAPassword(t *testing.T) {
+	clearCredentials(t)
+	srv, seen := fakeServer(t, func(r *http.Request, rec recorded) (int, string) { return 200, `{"token":"t","refreshToken":"r"}` })
+	t.Setenv("HYDRA_CLI_SERVER", srv.URL)
+	var out bytes.Buffer
+	input := "login --user x --password-stdin\nS3cret-word\nlogin --password-stdin --nonsense\nOther-secret\nexit\n"
+	var errOut string
+	stdout := captureStdout(t, func() {
+		errOut = captureStderr(t, func() {
+			_ = cmdShell(&out, strings.NewReader(input), nil, run)
+		})
+	})
+	all := out.String() + stdout + errOut
+	if strings.Contains(all, "S3cret-word") || strings.Contains(all, "Other-secret") {
+		t.Fatalf("a password was printed:\n%s", all)
+	}
+	if len(*seen) != 1 || (*seen)[0].Body["password"] != "S3cret-word" {
+		t.Fatalf("the login did not read its password from the shell: %+v\n%s", *seen, all)
+	}
+}
+
+func TestShellRefusesAPlanFromItsOwnInput(t *testing.T) {
+	var out bytes.Buffer
+	errOut := captureStderr(t, func() {
+		_ = cmdShell(&out, strings.NewReader("plan-simulate --plan -\nexit\n"), nil, run)
+	})
+	if !strings.Contains(errOut, "cannot be used inside shell") {
+		t.Fatalf("%q", errOut)
+	}
+}
+
+func TestShellKeepsWhatTheConfigFileGave(t *testing.T) {
+	clearCredentials(t)
+	for _, name := range []string{"HYDRA_CLI_SERVER", "HYDRA_CLI_TIMEOUT_SEC", caFileEnv, allowInsecureEnv} {
+		t.Setenv(name, "")
+	}
+	t.Setenv(tokenFileEnv, "")
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"appVersion":"0.8.0"}`))
+	}))
+	defer server.Close()
+	tokenFile := filepath.Join(t.TempDir(), "session.json")
+	config := writeConfigFile(t, `{"server":"`+server.URL+`","timeoutSec":7,"tokenFile":`+quoteJSON(tokenFile)+`,"caFile":`+quoteJSON(writeServerCA(t, server))+`}`)
+	var seenToken, seenTimeout string
+	stdout := captureStdout(t, func() {
+		err := cmdShell(&bytes.Buffer{}, strings.NewReader("status\nexit\n"), []string{"--config", config}, func(args []string) ExitCode {
+			code := run(args)
+			seenToken, _ = sessionPath()
+			seenTimeout = os.Getenv("HYDRA_CLI_TIMEOUT_SEC")
+			return code
+		})
+		if err != nil {
+			t.Errorf("shell --config: %v", err)
+		}
+	})
+	if !strings.Contains(stdout, "0.8.0") || seenToken != tokenFile || seenTimeout != "7" {
+		t.Fatalf("token file %q, timeout %q\n%s", seenToken, seenTimeout, stdout)
 	}
 }

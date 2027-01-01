@@ -317,11 +317,14 @@ func TestAuditRemovedLineIsFound(t *testing.T) {
 	// the fourth line renumbered to follow the second: its hash no longer matches what was written
 	server, _ := auditServer(t, 200, auditBody([]string{lines[0], lines[1], lines[3], lines[4]}, ""))
 	var out bytes.Buffer
-	if err := cmdAudit(&out, []string{"--server", server}); err != nil {
-		t.Fatalf("a window with a hole is only a gap, not a broken chain: %v", err)
+	err := cmdAudit(&out, []string{"--server", server})
+	if exitCodeFor(err) != ExitRefused || !strings.Contains(out.String(), "line 4 does not follow the line before it") {
+		t.Fatalf("a read with no filter holds lines that follow each other: %v\n%s", err, out.String())
 	}
-	if !strings.Contains(out.String(), "1 gaps not comparable") {
-		t.Fatalf("output:\n%s", out.String())
+	// with a filter the numbers are expected to jump
+	out.Reset()
+	if err := cmdAudit(&out, []string{"--server", server, "--type", "claim"}); err != nil || !strings.Contains(out.String(), "1 gaps not comparable") {
+		t.Fatalf("%v\n%s", err, out.String())
 	}
 }
 
@@ -444,5 +447,61 @@ func TestCheckAuditChainDirectly(t *testing.T) {
 	got := checkAuditChain(parseAuditLines([]json.RawMessage{pretty}))
 	if !got.OK || got.Unreadable != 1 {
 		t.Fatalf("%+v", got)
+	}
+}
+
+func TestAuditEntryWithoutItsHashIsReported(t *testing.T) {
+	lines := auditChain(3, 1)
+	lines[2] = lines[2][:strings.Index(lines[2], `,"hash":"`)] + "}"
+	server, _ := auditServer(t, 200, auditBody(lines, ""))
+	for _, filter := range [][]string{nil, {"--type", "claim"}} {
+		var out bytes.Buffer
+		err := cmdAudit(&out, append([]string{"--server", server}, filter...))
+		if exitCodeFor(err) != ExitRefused || !strings.Contains(out.String(), "1 entries carry no readable hash") {
+			t.Fatalf("%v: %v\n%s", filter, err, out.String())
+		}
+	}
+}
+
+func TestAuditExportChecksWhatItSaves(t *testing.T) {
+	lines := auditChain(3, 1)
+	lines[1] = strings.Replace(lines[1], `"username":"ana"`, `"username":"mallory"`, 1)
+	stored := strings.Join(lines, "\n") + "\n"
+	srv, _ := fakeServer(t, func(r *http.Request, rec recorded) (int, string) { return 200, stored })
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	var out bytes.Buffer
+	err := cmdAudit(&out, []string{"--server", srv.URL, "--export", path})
+	if exitCodeFor(err) != ExitRefused || !strings.Contains(out.String(), "line 2 does not match its own hash") {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	if written, readErr := os.ReadFile(path); readErr != nil || string(written) != stored {
+		t.Fatalf("a broken record is kept as evidence: %v", readErr)
+	}
+}
+
+func TestAuditExportWithVerifyAndJSONAsksTheServer(t *testing.T) {
+	stored := strings.Join(auditChain(2, 1), "\n") + "\n"
+	srv, seen := fakeServer(t, func(r *http.Request, rec recorded) (int, string) {
+		if strings.Contains(r.URL.RawQuery, "format=jsonl") {
+			return 200, stored
+		}
+		return 200, auditBody(nil, `,"verification":{"ok":false,"entries":9,"brokenAtSeq":4,"reason":"a line was changed"}`)
+	})
+	var out bytes.Buffer
+	err := cmdAudit(&out, []string{"--server", srv.URL, "--export", filepath.Join(t.TempDir(), "a.jsonl"), "--verify", "--json"})
+	if exitCodeFor(err) != ExitRefused || len(*seen) != 2 || !strings.Contains((*seen)[1].Query, "verify=1") {
+		t.Fatalf("%v %+v", err, *seen)
+	}
+	var doc struct {
+		OK           bool `json:"ok"`
+		Verification struct {
+			OK bool `json:"ok"`
+		} `json:"verification"`
+		Chain struct {
+			OK bool `json:"ok"`
+		} `json:"chain"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil || doc.OK || doc.Verification.OK || !doc.Chain.OK {
+		t.Fatalf("%v\n%s", err, out.String())
 	}
 }

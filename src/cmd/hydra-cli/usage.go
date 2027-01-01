@@ -136,8 +136,11 @@ OPTIONS:
     --type T        only lines of this type
     --robot ID      only lines of this robot
     --verify        ask the server to verify the whole chain
-    --export FILE   save the lines as stored (.jsonl)
+    --export FILE   save the lines as stored (.jsonl) and check their chain (with --verify, ask the server too)
     --json          print the answer as JSON
+
+Exit 8 when the chain is broken: a changed line, a line without its hash, or a missing line (a hole in the numbers
+of a read that has no filter by type or robot).
 ` + serverOptions,
 	"connections": `USAGE: hydra-cli connections [clients|events] [--kind KIND] [--user NAME] [--active] [--action ACTION] [--limit N] [--before N] [--json]
 
@@ -204,16 +207,18 @@ OPTIONS:
 Print a completion script for the shell to stdout: eval "$(hydra-cli completion bash)" enables tab-completion.
 For fish: hydra-cli completion fish | source. For PowerShell: hydra-cli completion powershell | Out-String | Invoke-Expression.
 `,
-	"login": `USAGE: hydra-cli login [--user NAME] [--password-stdin] [--json]
+	"login": `USAGE: hydra-cli login [--user NAME] [--password-stdin] [--totp-stdin] [--json]
 
 Sign in once and save the session (the token and its refresh token) in a file only you can read. Every later command
 uses it and renews it by itself, so no command logs in again. The file is HYDRA_CLI_TOKEN_FILE, the "tokenFile" of a
 --config file, or hydra-cli/session.json in your configuration directory. The password is read from the environment
 (HYDRA_CLI_PASSWORD) or, with --password-stdin, from the first line of the standard input: never from an option.
+An account with a second factor signs in here with --totp-stdin, which reads the code from the next line.
 
 OPTIONS:
     --user NAME     the account (default: HYDRA_CLI_USER)
     --password-stdin  read the password from the standard input
+    --totp-stdin    read the second-factor code from the standard input (after the password, if both are given)
     --json          print the result as one JSON object (never the token)
 ` + serverOptions,
 	"logout": `USAGE: hydra-cli logout [--json]
@@ -250,10 +255,11 @@ OPTIONS:
     --config PATH     a config file for the timeout and the transport options
     --timeout SECONDS how long to wait for each server
 `,
-	"stop": `USAGE: hydra-cli stop <robot> [--controller-id ID] [--json]
+	"stop": `USAGE: hydra-cli stop <robot>... [--controller-id ID] [--json]
 
-Send the stop command to one robot. The server lets it through even when another account reserved the robot.
-This is a software command, not the emergency stop of the cell.
+Send the stop command to the robots named. The server lets it through even when another account reserved the robot.
+When the robot and the server are clear, the stop is sent even if something else on the line is wrong; what was ignored
+is reported afterwards with exit code 2. This is a software command, not the emergency stop of the cell.
 
 OPTIONS:
     --controller-id ID   the controller id of this program (default: HYDRA_CLI_CONTROLLER_ID, then hydra-cli-<host>)
@@ -262,11 +268,21 @@ OPTIONS:
 	"stop-all": `USAGE: hydra-cli stop-all --yes [--json]
 
 The global stop: every robot of the server, whoever reserved it, and every valve and pump switched off. It reaches robots
-of other accounts, so it asks for --yes. This is a software command, not the emergency stop of the cell.
+of other accounts, so it asks for --yes. The stop stays on, also after a restart of the server, until it is released with
+stop-all-release. This is a software command, not the emergency stop of the cell.
 
 OPTIONS:
     --yes           confirm (without it nothing is sent)
     --json          print the answer of the server as JSON
+` + serverOptions,
+	"stop-all-release": `USAGE: hydra-cli stop-all-release --yes [--json]
+
+Release the global stop that stop-all set (POST /api/stop-all/release, administrators only), so the robots can be
+commanded again. It asks for --yes: check the cell first.
+
+OPTIONS:
+    --yes           confirm (without it nothing is sent)
+    --json          print the result as one JSON object (schema_version, command, ok and announced)
 ` + serverOptions,
 	"flash-all": `USAGE: hydra-cli flash-all --image FILE --tier N --hardware-id N --image-version X.Y.Z [--slots 0-7] [--relay 0|1] [--signature HEX | --signature-file FILE] [--header HEX | --header-file FILE | --rollback-counter N --key-id HEX] [--downgrade-from X.Y.Z] [--target NAME] [--min-bootloader X.Y.Z] [--dry-run | --yes] [--keep-going [--keep-going-after-timeout]] [--report FILE] [--json]
 
@@ -293,9 +309,9 @@ OPTIONS:
     --min-bootloader V   the oldest bootloader that may take the image
     --dry-run            show what would be sent and send nothing (no login needed)
     --yes                confirm: without --dry-run or --yes nothing is sent
-    --keep-going         go on with the next slot when one fails (the default stops); a slot that did not answer (status unknown) still stops the loop
+    --keep-going         go on with the next slot when one fails (the default stops); a slot that did not answer, or whose server answered 502, 503 or 504 (status unknown), still stops the loop
     --keep-going-after-timeout   with --keep-going, go on even after a slot that did not answer (its board may be flashing: only when a person has checked the bus)
-    --report FILE        also write the result as JSON (image print, slots and states) to FILE, whatever the output is
+    --report FILE        also write the result as JSON (image print, slots and states) to FILE, whatever the output is; checked before the first slot
     --controller-id ID   the controller id of this program
     --json               print the result as one JSON object (schema_version, command, ok and the fields of the command)
 ` + serverOptions + `

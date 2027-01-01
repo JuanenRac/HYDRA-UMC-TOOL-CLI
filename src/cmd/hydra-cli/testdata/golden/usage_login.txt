@@ -1,15 +1,17 @@
 exit=0
 --stdout--
-USAGE: hydra-cli login [--user NAME] [--password-stdin] [--json]
+USAGE: hydra-cli login [--user NAME] [--password-stdin] [--totp-stdin] [--json]
 
 Sign in once and save the session (the token and its refresh token) in a file only you can read. Every later command
 uses it and renews it by itself, so no command logs in again. The file is HYDRA_CLI_TOKEN_FILE, the "tokenFile" of a
 --config file, or hydra-cli/session.json in your configuration directory. The password is read from the environment
 (HYDRA_CLI_PASSWORD) or, with --password-stdin, from the first line of the standard input: never from an option.
+An account with a second factor signs in here with --totp-stdin, which reads the code from the next line.
 
 OPTIONS:
     --user NAME     the account (default: HYDRA_CLI_USER)
     --password-stdin  read the password from the standard input
+    --totp-stdin    read the second-factor code from the standard input (after the password, if both are given)
     --json          print the result as one JSON object (never the token)
     --server URL    the server (default: HYDRA_CLI_SERVER, then a --config file's "server", then DEFAULT_SERVER)
     --config PATH   a config file (see: hydra-cli config validate --help)

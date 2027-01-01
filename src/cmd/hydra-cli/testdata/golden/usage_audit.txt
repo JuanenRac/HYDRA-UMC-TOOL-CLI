@@ -10,8 +10,11 @@ OPTIONS:
     --type T        only lines of this type
     --robot ID      only lines of this robot
     --verify        ask the server to verify the whole chain
-    --export FILE   save the lines as stored (.jsonl)
+    --export FILE   save the lines as stored (.jsonl) and check their chain (with --verify, ask the server too)
     --json          print the answer as JSON
+
+Exit 8 when the chain is broken: a changed line, a line without its hash, or a missing line (a hole in the numbers
+of a read that has no filter by type or robot).
     --server URL    the server (default: HYDRA_CLI_SERVER, then a --config file's "server", then DEFAULT_SERVER)
     --config PATH   a config file (see: hydra-cli config validate --help)
     --timeout SECONDS   how long to wait for the server (1 to 3600; default: the config file's "timeoutSec", then HYDRA_CLI_TIMEOUT_SEC, then 5)

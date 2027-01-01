@@ -4,6 +4,24 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- **`stop-all-release --yes`** releases the global stop (`POST /api/stop-all/release`, administrators), and `stop-all` now says that the stop stays on and how to release it.
+- **`login --totp-stdin`** for accounts with a second factor, with its own message when the server asks for a code.
+- **`stop` takes several robots**, and every one is tried.
+
+### Fixed
+
+- `flash-all`: a 502, 503 or 504 answer of the server now leaves the slot `unknown` and stops the loop, unless the server says the flashing service is not there (`"available": false`).
+- `flash-all --report`: a report that cannot be written is refused before the first slot; if writing fails at the end, the table of the boards is still printed.
+- An option given with an empty value is a usage error (exit 2) instead of being read as not given.
+- `stop` is sent when the robot and the server are clear even if something else on the line is wrong; what was ignored is reported afterwards (exit 2).
+- A saved session the server no longer takes no longer hides `HYDRA_CLI_USER` and `HYDRA_CLI_PASSWORD`.
+- `shell --config` keeps the CA file, the permission to use plain http, the session file and the timeout for every line, and so does `shell --timeout`.
+- `shell`: `login --password-stdin` reads the next line of the shell's input, which is never run or printed as a command; `plan-simulate --plan -` is refused inside the shell.
+- `audit --export` checks the chain of the lines it saves, and honours `--verify` and `--json`.
+- `audit` without `--type` or `--robot` treats a missing line as a broken chain (exit 8), and entries without a hash are counted and reported instead of dropped.
+
 ### Changed
 
 - **Sample data:** the tests and examples use invented names and addresses.

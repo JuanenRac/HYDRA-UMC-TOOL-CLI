@@ -3,7 +3,7 @@ exit=0
 #compdef hydra-cli
 _hydra_cli() {
     local -a top_level
-    top_level=(version help status robots claims claim release limits jog-arm jog table robot audit doctor config shell completion login logout scan fleet stop stop-all flash-all deploy metrics manifest connections liveness ecosystem-health plan-simulate)
+    top_level=(version help status robots claims claim release limits jog-arm jog table robot audit doctor config shell completion login logout scan fleet stop stop-all stop-all-release flash-all deploy metrics manifest connections liveness ecosystem-health plan-simulate)
     if (( CURRENT == 2 )); then
         compadd -a top_level
         return
@@ -52,7 +52,7 @@ _hydra_cli() {
             if (( CURRENT == 3 )); then compadd -- bash zsh fish powershell; return; fi
             if [[ ${words[CURRENT]} == -* ]]; then compadd -- --help; fi ;;
         login)
-            if [[ ${words[CURRENT]} == -* ]]; then compadd -- --config --help --json --password-stdin --server --timeout --user; fi ;;
+            if [[ ${words[CURRENT]} == -* ]]; then compadd -- --config --help --json --password-stdin --server --timeout --totp-stdin --user; fi ;;
         logout)
             if [[ ${words[CURRENT]} == -* ]]; then compadd -- --config --help --json --server --timeout; fi ;;
         scan)
@@ -63,6 +63,8 @@ _hydra_cli() {
         stop)
             if [[ ${words[CURRENT]} == -* ]]; then compadd -- --config --controller-id --help --json --server --timeout; fi ;;
         stop-all)
+            if [[ ${words[CURRENT]} == -* ]]; then compadd -- --config --help --json --server --timeout --yes; fi ;;
+        stop-all-release)
             if [[ ${words[CURRENT]} == -* ]]; then compadd -- --config --help --json --server --timeout --yes; fi ;;
         flash-all)
             if [[ ${words[CURRENT]} == -* ]]; then compadd -- --config --controller-id --downgrade-from --dry-run --hardware-id --header --header-file --help --image --image-version --json --keep-going --keep-going-after-timeout --key-id --min-bootloader --relay --report --rollback-counter --server --signature --signature-file --slots --target --tier --timeout --yes; fi ;;

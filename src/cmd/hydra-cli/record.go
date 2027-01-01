@@ -259,8 +259,59 @@ type chainCheck struct {
 	Links       int
 	Gaps        int
 	Unreadable  int
+	Unusable    int // entries without a hash or without the link to the line before: nothing can be checked about them
 	BrokenAtSeq int64
-	Reason      string // "changed" | "link"
+	Reason      string // "changed" | "link" | "gap" | "unusable"
+}
+
+// checkAuditRecord checks what the server answered. A read without a filter holds lines that follow each other, so a hole in the
+// numbers is a line that was taken out; with --type or --robot holes are expected.
+func checkAuditRecord(raw []json.RawMessage, filtered bool) ([]auditLine, chainCheck) {
+	lines := parseAuditLines(raw)
+	result := checkAuditChain(lines)
+	result.Unusable = len(raw) - len(lines)
+	if result.OK && !filtered {
+		for i := 1; i < len(lines); i++ {
+			if lines[i].Seq != lines[i-1].Seq+1 {
+				result.OK, result.Reason, result.BrokenAtSeq = false, "gap", lines[i].Seq
+				break
+			}
+		}
+	}
+	if result.OK && result.Unusable > 0 {
+		result.OK, result.Reason = false, "unusable"
+	}
+	return lines, result
+}
+
+// printAuditCheck says in words what this program found.
+func printAuditCheck(w io.Writer, local chainCheck) {
+	switch {
+	case local.OK:
+		fmt.Fprintf(w, "This program: %d lines read, every hash matches, %d links between neighbours checked, %d gaps not comparable", local.Checked, local.Links, local.Gaps)
+		if local.Unreadable > 0 {
+			fmt.Fprintf(w, ", %d lines could not be re-read byte for byte", local.Unreadable)
+		}
+		fmt.Fprintln(w, ".")
+	case local.Reason == "link":
+		fmt.Fprintf(w, "This program: line %d does not name the line before it - a line is missing or was replaced.\n", local.BrokenAtSeq)
+	case local.Reason == "gap":
+		fmt.Fprintf(w, "This program: line %d does not follow the line before it - lines are missing.\n", local.BrokenAtSeq)
+	case local.Reason == "changed":
+		fmt.Fprintf(w, "This program: line %d does not match its own hash - it was changed.\n", local.BrokenAtSeq)
+	}
+	if local.Unusable > 0 {
+		fmt.Fprintf(w, "This program: %d entries carry no readable hash or no link to the line before - the record was altered.\n", local.Unusable)
+	}
+}
+
+func auditChainJSON(local chainCheck) map[string]any {
+	out := map[string]any{"ok": local.OK, "checked": local.Checked, "links": local.Links, "gaps": local.Gaps, "unreadable": local.Unreadable, "unusable": local.Unusable}
+	if !local.OK {
+		out["brokenAtSeq"] = local.BrokenAtSeq
+		out["reason"] = local.Reason
+	}
+	return out
 }
 
 // checkAuditChain checks the hash of every line and the link between lines that are neighbours (sequence numbers one apart).
@@ -348,6 +399,7 @@ func cmdAudit(w io.Writer, args []string) error {
 		robotID = &id
 	}
 	client := newClient(timeout)
+	filtered := kind != "" || robotID != nil
 	if exportPath != "" {
 		resp, err := sendAuthenticated(&client, server, http.MethodGet, "/api/audit"+auditQuery(limit, kind, robotID, false, "jsonl"), nil, controllerID)
 		if err != nil {
@@ -359,8 +411,7 @@ func cmdAudit(w io.Writer, args []string) error {
 		if err := os.WriteFile(exportPath, resp.Body, 0o600); err != nil {
 			return newCliError(ExitGeneralError, fmt.Errorf("could not write %s: %w", exportPath, err))
 		}
-		fmt.Fprintf(w, "Saved %d bytes of the audit record to %s.\n", len(resp.Body), exportPath)
-		return nil
+		return checkExport(w, &client, server, controllerID, exportPath, resp.Body, filtered, verify, jsonOutput)
 	}
 	resp, err := sendAuthenticated(&client, server, http.MethodGet, "/api/audit"+auditQuery(limit, kind, robotID, verify, ""), nil, controllerID)
 	if err != nil {
@@ -373,16 +424,9 @@ func cmdAudit(w io.Writer, args []string) error {
 	if err := json.Unmarshal(resp.Body, &read); err != nil {
 		return newCliError(ExitServerError, fmt.Errorf("unexpected response from %s: %w", server, err))
 	}
-	lines := parseAuditLines(read.Entries)
-	local := checkAuditChain(lines)
+	lines, local := checkAuditRecord(read.Entries, filtered)
 	if jsonOutput {
-		out := map[string]any{"enabled": read.Enabled, "lockedOff": read.LockedOff, "entries": read.Entries, "chain": map[string]any{
-			"ok": local.OK, "checked": local.Checked, "links": local.Links, "gaps": local.Gaps, "unreadable": local.Unreadable,
-		}}
-		if !local.OK {
-			out["chain"].(map[string]any)["brokenAtSeq"] = local.BrokenAtSeq
-			out["chain"].(map[string]any)["reason"] = local.Reason
-		}
+		out := map[string]any{"enabled": read.Enabled, "lockedOff": read.LockedOff, "entries": read.Entries, "chain": auditChainJSON(local)}
 		if read.Verification != nil {
 			out["verification"] = read.Verification
 		}
@@ -425,19 +469,56 @@ func cmdAudit(w io.Writer, args []string) error {
 				fmt.Fprintf(w, "Server: the chain is BROKEN at line %s (%s).\n", seq, printable(read.Verification.Reason))
 			}
 		}
-		if local.OK {
-			fmt.Fprintf(w, "This program: %d lines read, every hash matches, %d links between neighbours checked, %d gaps not comparable", local.Checked, local.Links, local.Gaps)
-			if local.Unreadable > 0 {
-				fmt.Fprintf(w, ", %d lines could not be re-read byte for byte", local.Unreadable)
-			}
-			fmt.Fprintln(w, ".")
-		} else if local.Reason == "link" {
-			fmt.Fprintf(w, "This program: line %d does not name the line before it - a line is missing or was replaced.\n", local.BrokenAtSeq)
-		} else {
-			fmt.Fprintf(w, "This program: line %d does not match its own hash - it was changed.\n", local.BrokenAtSeq)
-		}
+		printAuditCheck(w, local)
 	}
 	if !local.OK || (read.Verification != nil && !read.Verification.OK) {
+		return newCliError(ExitRefused, errors.New("the audit chain is broken"))
+	}
+	return nil
+}
+
+// checkExport checks the chain of the lines just saved and, with --verify, asks the server about the whole record. The file is kept
+// either way: a broken record is evidence too.
+func checkExport(w io.Writer, client *http.Client, server, controllerID, path string, body []byte, filtered, verify, jsonOutput bool) error {
+	var entries []json.RawMessage
+	for _, line := range strings.Split(string(body), "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			entries = append(entries, json.RawMessage(line))
+		}
+	}
+	_, local := checkAuditRecord(entries, filtered)
+	var read auditRead
+	if verify {
+		resp, err := sendAuthenticated(client, server, http.MethodGet, "/api/audit"+auditQuery(1, "", nil, true, ""), nil, controllerID)
+		if err != nil {
+			return err
+		}
+		if !okStatus(resp.Status) {
+			return auditRefusal(resp)
+		}
+		if json.Unmarshal(resp.Body, &read) != nil || read.Verification == nil {
+			return newCliError(ExitServerError, fmt.Errorf("the lines are saved to %s, but the server did not verify the record", path))
+		}
+	}
+	ok := local.OK && (read.Verification == nil || read.Verification.OK)
+	if jsonOutput {
+		fields := map[string]any{"file": path, "bytes": len(body), "chain": auditChainJSON(local)}
+		if read.Verification != nil {
+			fields["verification"] = read.Verification
+		}
+		if err := writeJSONResult(w, "audit", ok, fields); err != nil {
+			return err
+		}
+	} else {
+		fmt.Fprintf(w, "Saved %d bytes of the audit record to %s.\n", len(body), path)
+		if read.Verification != nil && read.Verification.OK {
+			fmt.Fprintf(w, "Server: the whole chain is intact (%d lines).\n", read.Verification.Entries)
+		} else if read.Verification != nil {
+			fmt.Fprintf(w, "Server: the chain is BROKEN (%s).\n", printable(read.Verification.Reason))
+		}
+		printAuditCheck(w, local)
+	}
+	if !ok {
 		return newCliError(ExitRefused, errors.New("the audit chain is broken"))
 	}
 	return nil

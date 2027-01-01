@@ -5,7 +5,7 @@ _hydra_cli_complete() {
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
     if [ "$COMP_CWORD" -eq 1 ]; then
-        COMPREPLY=($(compgen -W "version help status robots claims claim release limits jog-arm jog table robot audit doctor config shell completion login logout scan fleet stop stop-all flash-all deploy metrics manifest connections liveness ecosystem-health plan-simulate" -- "$cur"))
+        COMPREPLY=($(compgen -W "version help status robots claims claim release limits jog-arm jog table robot audit doctor config shell completion login logout scan fleet stop stop-all stop-all-release flash-all deploy metrics manifest connections liveness ecosystem-health plan-simulate" -- "$cur"))
         return 0
     fi
     cmd="${COMP_WORDS[1]}"
@@ -38,7 +38,7 @@ _hydra_cli_complete() {
         completion)
             if [ "$COMP_CWORD" -eq 2 ]; then COMPREPLY=($(compgen -W "bash zsh fish powershell" -- "$cur")); return 0; fi
             opts="--help" ;;
-        login) opts="--config --help --json --password-stdin --server --timeout --user" ;;
+        login) opts="--config --help --json --password-stdin --server --timeout --totp-stdin --user" ;;
         logout) opts="--config --help --json --server --timeout" ;;
         scan) opts="--allow-public-range --concurrency --help --json --max-hosts --ports --probe-timeout-ms --scheme" ;;
         fleet)
@@ -46,6 +46,7 @@ _hydra_cli_complete() {
             opts="--concurrency --config --help --json --servers --timeout" ;;
         stop) opts="--config --controller-id --help --json --server --timeout" ;;
         stop-all) opts="--config --help --json --server --timeout --yes" ;;
+        stop-all-release) opts="--config --help --json --server --timeout --yes" ;;
         flash-all) opts="--config --controller-id --downgrade-from --dry-run --hardware-id --header --header-file --help --image --image-version --json --keep-going --keep-going-after-timeout --key-id --min-bootloader --relay --report --rollback-counter --server --signature --signature-file --slots --target --tier --timeout --yes" ;;
         deploy) opts="--apply --device-root --help --install-plan --json --timeout --updater --workspace --yes" ;;
         metrics) opts="--all --config --help --json --server --timeout" ;;
