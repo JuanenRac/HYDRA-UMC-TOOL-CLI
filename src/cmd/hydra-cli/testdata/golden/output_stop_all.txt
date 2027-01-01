@@ -3,4 +3,5 @@ exit=0
 Global stop: 1 robot(s) stopped, 0 failed.
 ROBOT  NAME  STOPPED  VALVES OFF  PUMPS OFF  RESERVED BY
 1      A1    yes      2           1          -
+The global stop stays on, also after a restart of the server, until an administrator releases it: hydra-cli stop-all-release --yes
 --stderr--

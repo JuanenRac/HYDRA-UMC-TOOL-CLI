@@ -281,3 +281,25 @@ func itoa(v int64) string {
 	b, _ := json.Marshal(v)
 	return string(b)
 }
+
+func TestAnEmptyOptionValueIsAUsageErrorAndSendsNothing(t *testing.T) {
+	clearCredentials(t)
+	t.Setenv(tokenEnv, "t")
+	srv, seen := fakeServer(t, func(r *http.Request, rec recorded) (int, string) { return 200, `{}` })
+	image := writeImage(t, []byte("x"))
+	out := &bytes.Buffer{}
+	cases := map[string]error{
+		"--slots":    cmdFlashAll(out, flashArgs(srv.URL, image, "--yes", "--slots", "")),
+		"--if-match": cmdJog(out, []string{"1", "x", "1", "--server", srv.URL, "--if-match", ""}),
+		"--server":   cmdStatusTo(out, []string{"--server", ""}),
+		"--reason":   cmdRelease(out, []string{"1", "--server", srv.URL, "--reason", ""}),
+	}
+	for option, err := range cases {
+		if exitCodeFor(err) != ExitUsageError || !strings.Contains(err.Error(), option+" needs a value") {
+			t.Errorf("%s: %v", option, err)
+		}
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("something was sent: %+v", *seen)
+	}
+}

@@ -28,6 +28,63 @@ import (
 // network-touching command table.
 type runFunc func(args []string) ExitCode
 
+// commandInput is where a command run from the shell reads its standard input: the reader of the shell itself. Nil outside a shell.
+var commandInput io.Reader
+
+// standardInput is the standard input of the command being run.
+func standardInput() io.Reader {
+	if commandInput != nil {
+		return commandInput
+	}
+	return os.Stdin
+}
+
+// secretOptions make a command read one line of the input each, a line that must never be run as a command.
+var secretOptions = []string{"--password-stdin", "--totp-stdin"}
+
+// shellLines hands the lines of the shell's input to a command, one for each read, so nothing is read ahead.
+type shellLines struct {
+	scanner *bufio.Scanner
+	pending []byte
+	taken   int
+}
+
+func (s *shellLines) Read(p []byte) (int, error) {
+	if len(s.pending) == 0 {
+		if !s.scanner.Scan() {
+			return 0, io.EOF
+		}
+		s.pending = append(append(s.pending, s.scanner.Bytes()...), '\n')
+		s.taken++
+	}
+	n := copy(p, s.pending)
+	s.pending = s.pending[n:]
+	return n, nil
+}
+
+// runInShell dispatches one line. The lines that hold the secrets of the command are consumed whether the command read them or not
+// (a wrong option refuses before reading), so a password is never run, and printed, as an unknown command.
+func runInShell(out io.Writer, scanner *bufio.Scanner, tokens []string, dispatch runFunc) ExitCode {
+	expected := 0
+	for _, option := range secretOptions {
+		for _, token := range tokens {
+			if token == option {
+				expected++
+				break
+			}
+		}
+	}
+	lines := &shellLines{scanner: scanner}
+	previous := commandInput
+	commandInput = lines
+	defer func() { commandInput = previous }()
+	code := dispatch(tokens)
+	for ; lines.taken < expected && scanner.Scan(); lines.taken++ {
+		fmt.Fprintln(out, "hydra-cli: a line meant as a secret of that command was dropped, not run")
+	}
+	return code
+}
+
 // cmdShell implements `hydra-cli shell [--server URL] [--config PATH]`.
 // Reads lines from in until EOF (Ctrl-D) or an "exit"/"quit" line,
 // writing its prompt and any shell-level notices to out. dispatch is the
@@ -40,24 +97,30 @@ func cmdShell(out io.Writer, in io.Reader, args []string, dispatch runFunc) erro
 	if len(rest) != 0 {
 		return newCliError(ExitUsageError, fmt.Errorf("shell does not accept arguments: %s", strings.Join(rest, " ")))
 	}
-	// Only override a session default when the caller actually passed the
-	// matching flag - resolveTarget() already fell back to
-	// HYDRA_CLI_SERVER/HYDRA_CLI_TIMEOUT_SEC or its own compiled-in
-	// defaults on its own, and re-setting an environment variable to that
-	// same resolved value would needlessly shadow a value the user's real
-	// shell environment set before launching this binary. Only --config
-	// ever carries a real timeout value (there is no standalone --timeout
-	// flag), so HYDRA_CLI_TIMEOUT_SEC is only ever persisted alongside it -
-	// a --server-only session leaves it untouched, same as before this
-	// --config wiring existed.
+	// Only override a session default when the caller actually passed the matching flag: resolveTarget() already fell back to the
+	// environment or its own defaults, and setting a variable to that same value would shadow nothing useful. Each line resolves the
+	// target again, so everything a --config file gave has to be kept: the server, the timeout, the CA file, the permission to use
+	// plain http and the session file.
+	session := map[string]string{}
 	if hasServerFlag(args) || hasConfigFlag(args) {
-		if err := os.Setenv("HYDRA_CLI_SERVER", server); err != nil {
-			return newCliError(ExitGeneralError, fmt.Errorf("could not set session server: %w", err))
-		}
+		session["HYDRA_CLI_SERVER"] = server
+	}
+	if hasConfigFlag(args) || explicitTimeout(args) {
+		session["HYDRA_CLI_TIMEOUT_SEC"] = strconv.Itoa(int(timeout / time.Second))
 	}
 	if hasConfigFlag(args) {
-		if err := os.Setenv("HYDRA_CLI_TIMEOUT_SEC", strconv.Itoa(int(timeout/time.Second))); err != nil {
-			return newCliError(ExitGeneralError, fmt.Errorf("could not set session timeout: %w", err))
+		session[caFileEnv] = activeTransport.CAFile
+		session[allowInsecureEnv] = "0"
+		if activeTransport.AllowInsecure {
+			session[allowInsecureEnv] = "1"
+		}
+		if activeTokenFile != "" && strings.TrimSpace(os.Getenv(tokenFileEnv)) == "" {
+			session[tokenFileEnv] = activeTokenFile
+		}
+	}
+	for name, value := range session {
+		if err := os.Setenv(name, value); err != nil {
+			return newCliError(ExitGeneralError, fmt.Errorf("could not set %s for the session: %w", name, err))
 		}
 	}
 
@@ -105,7 +168,7 @@ func cmdShell(out io.Writer, in io.Reader, args []string, dispatch runFunc) erro
 			fmt.Fprintln(out, "hydra-cli: already in an interactive shell")
 			continue
 		}
-		last = dispatch(tokens)
+		last = runInShell(out, scanner, tokens, dispatch)
 	}
 }
 

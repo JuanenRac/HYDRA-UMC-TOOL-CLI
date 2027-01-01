@@ -8,7 +8,7 @@
 //   - options and positional arguments may be mixed in any order (`claim 3 --force` and `claim --force 3`);
 //   - a token that is not one of the declared options is handed back untouched in Rest, so the command (or
 //     rejectExtraArgs) reports it with the message it always had, instead of the flag package's own wording;
-//   - a value option takes the next argument whatever it looks like, and a missing value is a usage error;
+//   - a value option takes the next argument whatever it looks like, and a missing or empty value is a usage error;
 //   - the last occurrence of an option wins.
 package main
 
@@ -110,7 +110,8 @@ func parseFlagSet(command string, args, values, switches []string) (*parsedFlags
 	for i := 0; i < len(args); i++ {
 		switch {
 		case isValue[args[i]]:
-			if i+1 >= len(args) {
+			// an empty value is a variable that came out empty in a script: never read as "not given"
+			if i+1 >= len(args) || args[i+1] == "" {
 				return nil, newCliError(ExitUsageError, fmt.Errorf("%s needs a value", args[i]))
 			}
 			own = append(own, args[i]+"="+args[i+1])
@@ -143,7 +144,7 @@ func parseFlagSetOrdered(command string, args []string, opts ...flagOpt) (*parse
 				next = append(next, rest[i])
 			case !o.value:
 				own = append(own, rest[i])
-			case i+1 >= len(rest):
+			case i+1 >= len(rest) || rest[i+1] == "":
 				return nil, newCliError(ExitUsageError, fmt.Errorf("%s needs a value", o.name))
 			default:
 				own = append(own, rest[i]+"="+rest[i+1])

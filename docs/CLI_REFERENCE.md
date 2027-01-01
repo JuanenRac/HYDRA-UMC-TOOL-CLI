@@ -336,6 +336,11 @@ their own contents (including embedded spaces) into a single argument, real
 for a `--config` path with a space in it. `exit`, `quit`, or Ctrl-D (EOF)
 leaves the shell; a blank line is ignored.
 
+What `--config` and `--timeout` gave (server, timeout, CA file, plain-http
+permission, session file) holds for every line. `login --password-stdin` and
+`--totp-stdin` read the next lines of the shell's input, which are never run
+as commands; `plan-simulate --plan -` is refused inside the shell.
+
 ```
 $ hydra-cli shell --server http://192.168.1.50:3000
 HYDRA-UMC-TOOL-CLI vX.Y.Z interactive shell - target http://192.168.1.50:3000
@@ -415,9 +420,9 @@ Sends one signed firmware image to the controller boards of the slots (0 to 7 by
 
 * `--dry-run` prints the plan (the size and the sha256 of the image and the request of each slot) and sends nothing; it needs no login and no server.
 * Without `--dry-run` it asks for `--yes` (exit `2` and nothing sent otherwise); `--dry-run` and `--yes` together are refused. Every option is checked before the first request.
-* It stops at the first slot that fails (the rest are reported as `not-tried`); `--keep-going` goes on, but not after a slot that did not answer: a timeout or a connection cut after the connection was made gives the status `unknown` (the board may be flashing) and the rest are `not-tried` unless `--keep-going-after-timeout` is given too. `--report FILE` writes the result as JSON (the print of the image, the slots and their states) to FILE as well, whatever the output of the command is. The exit code is the one of the first failure (`5` for a flash that did not reach its final phase or a server error, `7` for a refused login, `8` for a refusal, `3` for an image or signature file that cannot be read, `2` for a wrong option).
+* It stops at the first slot that fails (the rest are reported as `not-tried`); `--keep-going` goes on, but not after a slot that did not answer: a timeout or a connection cut after the connection was made or a 502, 503 or 504 answer of the server (unless it says the flashing service is not there), gives the status `unknown` (the board may be flashing) and the rest are `not-tried` unless `--keep-going-after-timeout` is given too. `--report FILE` writes the result as JSON (the print of the image, the slots and their states) to FILE as well, whatever the output of the command is; the file is checked before the first slot. The exit code is the one of the first failure (`5` for a flash that did not reach its final phase or a server error, `7` for a refused login, `8` for a refusal, `3` for an image or signature file that cannot be read, `2` for a wrong option).
 * One slot may take 10 minutes unless `--timeout` says otherwise. The progress of each page goes to the admin WebSocket of the server, not to this command.
-* `--json` prints `{schema_version, command: "flash-all", ok, dry_run, image_bytes, image_sha256, slots: [{slot, status, phase, detail}]}` with the status `planned`, `flashed`, `failed`, `refused` or `not-tried`.
+* `--json` prints `{schema_version, command: "flash-all", ok, dry_run, image_bytes, image_sha256, slots: [{slot, status, phase, detail}]}` with the status `planned`, `flashed`, `failed`, `refused`, `unknown` or `not-tried`.
 
 ### `deploy [--updater COMMAND] [--workspace DIR] [--device-root DIR] [--install-plan FILE] [--apply --yes] [--timeout SECONDS] [--json]`
 
@@ -434,12 +439,15 @@ A CAN and sensor diagnostic suite needs a CAN bus to test against. `audit` is bu
 
 ## Sessions, credentials and the newer commands
 
-- `login [--user NAME] [--password-stdin]`, `logout`: see the CHANGELOG; the credential is looked for in this order: `HYDRA_CLI_TOKEN`, the saved session of the server, `HYDRA_CLI_USER` + `HYDRA_CLI_PASSWORD`. `login` signs in once (user from `--user` or `HYDRA_CLI_USER`, password from `HYDRA_CLI_PASSWORD` or `--password-stdin`, never from an option) and saves the token and refresh token in a file only the user can read: `HYDRA_CLI_TOKEN_FILE`, `tokenFile` of a config file, or `hydra-cli/session.json` in the user configuration directory. Later commands use it and renew it with `POST /api/refresh` when the server says the token expired; `logout` revokes the refresh token and removes the file. With only `HYDRA_CLI_USER` and `HYDRA_CLI_PASSWORD` the CLI logs in at most once per process (a `shell` shares one login) and revokes the refresh token when it exits.
+- `login [--user NAME] [--password-stdin] [--totp-stdin]`, `logout`: see the CHANGELOG; the credential is looked for in this order: `HYDRA_CLI_TOKEN`, the saved session of the server, `HYDRA_CLI_USER` + `HYDRA_CLI_PASSWORD`. `login` signs in once (user from `--user` or `HYDRA_CLI_USER`, password from `HYDRA_CLI_PASSWORD` or `--password-stdin`, never from an option) and saves the token and refresh token in a file only the user can read: `HYDRA_CLI_TOKEN_FILE`, `tokenFile` of a config file, or `hydra-cli/session.json` in the user configuration directory. Later commands use it and renew it with `POST /api/refresh` when the server says the token expired; `logout` revokes the refresh token and removes the file. An account with a second factor signs in with `--totp-stdin`, which reads the code from the standard input (after the password when both options are given). When a saved session is no longer taken and cannot be renewed, `HYDRA_CLI_USER` and `HYDRA_CLI_PASSWORD` are used once for that process. With only `HYDRA_CLI_USER` and `HYDRA_CLI_PASSWORD` the CLI logs in at most once per process (a `shell` shares one login) and revokes the refresh token when it exits.
 - Credentials are refused over plain http to another machine unless `HYDRA_CLI_ALLOW_INSECURE=1` (or `allowInsecure` in the config file); `HYDRA_CLI_CA_FILE` (or `caFile`) trusts a private CA. The config file also accepts `tokenFile`.
 - `--timeout SECONDS` (1 to 3600) on every live command.
 - `scan <network|address>... [--ports 3000,3443] [--scheme http|https] [--concurrency N] [--max-hosts N] [--probe-timeout-ms N] [--allow-public-range] [--json]`: private networks only unless allowed, at most 1024 addresses by default.
 - `fleet doctor --servers FILE [--concurrency N] [--json]`: exit 0 when all pass, otherwise the code the failures share, or 1.
-- `stop <robot>`, `stop-all --yes [--json]`: software stops, not the emergency stop of the cell.
+- `stop <robot>... [--json]`, `stop-all --yes [--json]`: software stops, not the emergency stop of the cell. `stop` is sent whenever the robot and the server are clear; anything else that was not understood is reported afterwards with exit code 2. With `--json` and several robots, one object is printed for each.
+- `stop-all-release --yes [--json]`: releases the global stop (`POST /api/stop-all/release`, administrators). The global stop stays on, also after a restart of the server, until this is done.
+- An option given with an empty value is a usage error.
+- `audit`: without `--type` or `--robot` a hole in the line numbers is a broken chain, and an entry without its hash is reported (exit code 8). `audit --export FILE` checks the chain of the lines it saves and honours `--verify` and `--json`; the file is kept either way.
 - `metrics [--all] [--json]`, `manifest validate [PATH...] [--workspace DIR] [--schema FILE] [--json]`, `status --json`, `completion <bash|zsh|fish|powershell>`.
 
 ## JSON output (`--json`)
@@ -465,6 +473,8 @@ There are two shapes.
 |---|---|
 | `version` | `name`, `version` |
 | `stop` | `robot`, `revision` (`null` when the server sends none) |
+| `stop-all-release` | `announced` |
+| `audit --export` | `file`, `bytes`, `chain`, and `verification` with `--verify` |
 | `claim`, `release` | `robot`, `controller_id`, `revision` |
 | `jog-arm` | `robot`, `armed`, `expires_at_ms` (`null` when disarmed) |
 | `jog` | `robot`, `axis`, `amount`, `absolute`, `revision`; when the server did not apply the jog, `ok` is `false`, `warnings` (`field`, `code`, `message`) is listed and the exit code is 8 |

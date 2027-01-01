@@ -3,7 +3,8 @@ exit=0
 USAGE: hydra-cli stop-all --yes [--json]
 
 The global stop: every robot of the server, whoever reserved it, and every valve and pump switched off. It reaches robots
-of other accounts, so it asks for --yes. This is a software command, not the emergency stop of the cell.
+of other accounts, so it asks for --yes. The stop stays on, also after a restart of the server, until it is released with
+stop-all-release. This is a software command, not the emergency stop of the cell.
 
 OPTIONS:
     --yes           confirm (without it nothing is sent)

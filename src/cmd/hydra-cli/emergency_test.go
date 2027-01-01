@@ -64,7 +64,7 @@ func TestStop_Errors(t *testing.T) {
 	if err := cmdStop(&bytes.Buffer{}, []string{"99", "--server", server.URL}); exitCodeFor(err) != ExitServerError {
 		t.Fatalf("unknown robot: %v", err)
 	}
-	for _, args := range [][]string{{}, {"x"}, {"-1"}, {"1", "2"}} {
+	for _, args := range [][]string{{}, {"x"}, {"-1"}} {
 		if err := cmdStop(&bytes.Buffer{}, append(args, "--server", server.URL)); exitCodeFor(err) != ExitUsageError {
 			t.Errorf("stop %v: %v", args, err)
 		}
@@ -244,5 +244,102 @@ func TestMetrics_AuthAndErrors(t *testing.T) {
 	}
 	if err := cmdMetrics(&bytes.Buffer{}, []string{"--server", failing.URL, "extra"}); exitCodeFor(err) != ExitUsageError {
 		t.Fatalf("extra argument: %v", err)
+	}
+}
+
+func stopPaths(seen []recorded) string {
+	var paths []string
+	for _, r := range seen {
+		paths = append(paths, r.Method+" "+r.Path)
+	}
+	return strings.Join(paths, ",")
+}
+
+func TestStopIsSentEvenWhenSomethingElseIsWrong(t *testing.T) {
+	cases := [][]string{
+		{"3", "--jsn"},
+		{"3", "--reason", "crash"},
+		{"--timeout", "5s", "3"},
+		{"3", "--controller-id", "not valid"},
+		{"3", "--controller-id", ""},
+	}
+	for _, args := range cases {
+		clearCredentials(t)
+		t.Setenv(tokenEnv, "t")
+		t.Setenv(controllerEnv, "")
+		srv, seen := fakeServer(t, func(r *http.Request, rec recorded) (int, string) { return 200, `{}` })
+		err := cmdStop(&bytes.Buffer{}, append([]string{"--server", srv.URL}, args...))
+		if exitCodeFor(err) != ExitUsageError || stopPaths(*seen) != "POST /api/robot/3/command" || (*seen)[0].Body["command"] != "stop" {
+			t.Fatalf("%v: %v %+v", args, err, *seen)
+		}
+	}
+	clearCredentials(t)
+	t.Setenv(tokenEnv, "t")
+	t.Setenv(controllerEnv, "has a space")
+	srv, seen := fakeServer(t, func(r *http.Request, rec recorded) (int, string) { return 200, `{}` })
+	if err := cmdStop(&bytes.Buffer{}, []string{"--server", srv.URL, "3"}); exitCodeFor(err) != ExitUsageError || len(*seen) != 1 {
+		t.Fatalf("%v %+v", err, *seen)
+	}
+}
+
+func TestStopTakesSeveralRobotsAndTriesThemAll(t *testing.T) {
+	clearCredentials(t)
+	t.Setenv(tokenEnv, "t")
+	srv, seen := fakeServer(t, func(r *http.Request, rec recorded) (int, string) {
+		if rec.Path == "/api/robot/3/command" {
+			return 404, `{"error":"unknown robot"}`
+		}
+		return 200, `{}`
+	})
+	var out bytes.Buffer
+	err := cmdStop(&out, []string{"--server", srv.URL, "3", "4", "3"})
+	if exitCodeFor(err) != ExitServerError || stopPaths(*seen) != "POST /api/robot/3/command,POST /api/robot/4/command" || !strings.Contains(out.String(), "Stop sent to robot 4.") {
+		t.Fatalf("%v %s\n%s", err, stopPaths(*seen), out.String())
+	}
+}
+
+func TestStopSendsNothingWhenTheServerIsNotClear(t *testing.T) {
+	clearCredentials(t)
+	for _, args := range [][]string{{"3", "--server"}, {"3", "--server", ""}, {"3", "--config", "no-such-file.json"}, {"--jsn"}} {
+		if err := cmdStop(&bytes.Buffer{}, args); err == nil {
+			t.Fatalf("%v was accepted", args)
+		}
+	}
+}
+
+func TestStopAllSaysHowToReleaseIt(t *testing.T) {
+	clearCredentials(t)
+	t.Setenv(tokenEnv, "t")
+	srv, _ := fakeServer(t, func(r *http.Request, rec recorded) (int, string) { return 200, `{"success":true,"persisted":true}` })
+	var out bytes.Buffer
+	if err := cmdStopAll(&out, []string{"--server", srv.URL, "--yes"}); err != nil || !strings.Contains(out.String(), "hydra-cli stop-all-release --yes") {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+}
+
+func TestStopAllRelease(t *testing.T) {
+	clearCredentials(t)
+	t.Setenv(tokenEnv, "t")
+	status, body := 200, `{"success":true,"announced":true}`
+	srv, seen := fakeServer(t, func(r *http.Request, rec recorded) (int, string) { return status, body })
+	if err := cmdStopAllRelease(&bytes.Buffer{}, []string{"--server", srv.URL}); exitCodeFor(err) != ExitUsageError || len(*seen) != 0 {
+		t.Fatalf("without --yes: %v %+v", err, *seen)
+	}
+	var out bytes.Buffer
+	if err := cmdStopAllRelease(&out, []string{"--server", srv.URL, "--yes"}); err != nil || stopPaths(*seen) != "POST /api/stop-all/release" || !strings.Contains(out.String(), "released") {
+		t.Fatalf("%v %s\n%s", err, stopPaths(*seen), out.String())
+	}
+	status, body = 500, `{"error":"the written global stop could not be removed","code":"release-failed"}`
+	if err := cmdStopAllRelease(&bytes.Buffer{}, []string{"--server", srv.URL, "--yes"}); exitCodeFor(err) != ExitServerError || !strings.Contains(err.Error(), "stays stopped") {
+		t.Fatalf("%v", err)
+	}
+	status, body = 403, `{"error":"admin only"}`
+	if err := cmdStopAllRelease(&bytes.Buffer{}, []string{"--server", srv.URL, "--yes"}); exitCodeFor(err) != ExitAuthError {
+		t.Fatalf("%v", err)
+	}
+	var code ExitCode
+	captureStdout(t, func() { code = run([]string{"stop-all-release", "--server", srv.URL}) })
+	if code != ExitUsageError {
+		t.Fatalf("the dispatcher: %d", code)
 	}
 }

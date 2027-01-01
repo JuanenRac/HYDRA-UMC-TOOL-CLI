@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -290,6 +291,21 @@ func answerUnknown(err error) bool {
 	return true
 }
 
+// mayHaveReachedBoard says whether a refused request leaves it unknown what happened to the board: 502, 503 and 504 mean the server did
+// not get an answer it could use from the flashing service, unless it says the service is not there at all ("available": false).
+func mayHaveReachedBoard(resp controlResponse) bool {
+	switch resp.Status {
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+	default:
+		return false
+	}
+	var body struct {
+		Available *bool `json:"available"`
+	}
+	_ = json.Unmarshal(resp.Body, &body)
+	return body.Available == nil || *body.Available
+}
+
 // flashOne sends the image to one slot and reads the final answer of the server.
 func flashOne(client *http.Client, server, controllerID string, plan flashPlan, slot int) (flashSlotResult, error) {
 	result := flashSlotResult{Slot: slot, Status: "failed"}
@@ -309,6 +325,10 @@ func flashOne(client *http.Client, server, controllerID string, plan flashPlan, 
 			result.Status = "failed"
 		}
 		result.Detail = fmt.Sprintf("HTTP %d %s", resp.Status, resp.detail())
+		if mayHaveReachedBoard(resp) {
+			// the server is a relay: a gateway answer says it lost the flashing service, not that nothing was written
+			result.Status = "unknown"
+		}
 		return result, refusalError(fmt.Sprintf("Flashing slot %d", slot), resp)
 	}
 	var answer struct {
@@ -376,6 +396,10 @@ func cmdFlashAll(w io.Writer, args []string) error {
 		}
 		return printFlashAll(w, jsonOutput, true, server, plan, results, nil)
 	}
+	// checked before the first slot: a report that cannot be written must not be found out after the boards were rewritten
+	if err := checkReportWritable(reportPath); err != nil {
+		return err
+	}
 	client := newClient(timeout)
 	var firstFailure error
 	stopped := false
@@ -403,10 +427,35 @@ func cmdFlashAll(w io.Writer, args []string) error {
 			}
 		}
 	}
-	if err := writeFlashReport(reportPath, false, plan, results); err != nil {
-		return err
+	reportErr := writeFlashReport(reportPath, false, plan, results)
+	if reportErr != nil {
+		// the outcome of the boards is always told; not ExitConfigError, which says that nothing was tried
+		fmt.Fprintf(os.Stderr, "hydra-cli flash-all: warning: %v\n", reportErr)
+		if firstFailure == nil {
+			firstFailure = newCliError(ExitGeneralError, errors.New("the boards were handled as listed, but the report could not be written"))
+		}
 	}
 	return printFlashAll(w, jsonOutput, false, server, plan, results, firstFailure)
+}
+
+// checkReportWritable says, without touching the file, whether the report can be written where it was asked for.
+func checkReportWritable(path string) error {
+	if path == "" {
+		return nil
+	}
+	if info, err := os.Stat(path); err == nil && info.IsDir() {
+		return newCliError(ExitConfigError, fmt.Errorf("cannot write the report: %s is a directory (nothing was sent)", path))
+	}
+	probe, err := os.CreateTemp(filepath.Dir(path), ".report-*")
+	if err != nil {
+		return newCliError(ExitConfigError, fmt.Errorf("cannot write the report (nothing was sent): %w", err))
+	}
+	name := probe.Name()
+	closeErr := probe.Close()
+	if err := os.Remove(name); err != nil || closeErr != nil {
+		return newCliError(ExitConfigError, errors.New("cannot write the report (nothing was sent): the test file could not be closed and removed"))
+	}
+	return nil
 }
 
 // writeFlashReport writes the result as JSON (the print of the image, the slots and their states) to a file, whatever the output of the command is. The file is

@@ -25,9 +25,9 @@ OPTIONS:
     --min-bootloader V   the oldest bootloader that may take the image
     --dry-run            show what would be sent and send nothing (no login needed)
     --yes                confirm: without --dry-run or --yes nothing is sent
-    --keep-going         go on with the next slot when one fails (the default stops); a slot that did not answer (status unknown) still stops the loop
+    --keep-going         go on with the next slot when one fails (the default stops); a slot that did not answer, or whose server answered 502, 503 or 504 (status unknown), still stops the loop
     --keep-going-after-timeout   with --keep-going, go on even after a slot that did not answer (its board may be flashing: only when a person has checked the bus)
-    --report FILE        also write the result as JSON (image print, slots and states) to FILE, whatever the output is
+    --report FILE        also write the result as JSON (image print, slots and states) to FILE, whatever the output is; checked before the first slot
     --controller-id ID   the controller id of this program
     --json               print the result as one JSON object (schema_version, command, ok and the fields of the command)
     --server URL    the server (default: HYDRA_CLI_SERVER, then a --config file's "server", then DEFAULT_SERVER)

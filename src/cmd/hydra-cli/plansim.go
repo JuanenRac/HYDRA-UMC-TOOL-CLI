@@ -140,6 +140,10 @@ func cmdPlanSimulate(w io.Writer, in io.Reader, args []string) error {
 	if planPath == "" {
 		return newCliError(ExitUsageError, errors.New("usage: hydra-cli plan-simulate --plan FILE|- [--planner URL] [--json]"))
 	}
+	if planPath == "-" && commandInput != nil {
+		// reading to the end would swallow every later line of the shell
+		return newCliError(ExitUsageError, errors.New("--plan - cannot be used inside shell: give the plan as a file"))
+	}
 	if planner == "" {
 		planner = strings.TrimSpace(os.Getenv(plannerEnv))
 	}

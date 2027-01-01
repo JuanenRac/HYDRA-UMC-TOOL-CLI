@@ -513,3 +513,76 @@ func TestFlashAll_SendsWhatTheImageWasSignedWith(t *testing.T) {
 		t.Fatal("a refused plan sent something")
 	}
 }
+
+// answeringFlashServer flashes every slot except slot 1, which gets the status and body given.
+func answeringFlashServer(t *testing.T, status int, body string) (*httptest.Server, *[]recorded) {
+	t.Helper()
+	return fakeServer(t, func(r *http.Request, rec recorded) (int, string) {
+		if strings.Contains(rec.Query, "slot=1") {
+			return status, body
+		}
+		return 200, `{"success":true,"finalPhase":"done"}`
+	})
+}
+
+func TestFlashAll_AGatewayAnswerLeavesTheBoardUnknownAndStopsTheLoop(t *testing.T) {
+	cases := []struct {
+		status int
+		body   string
+	}{
+		{503, `{"error":"spi_bridge timed out"}`},
+		{503, `{"error":"spi_bridge is unavailable"}`},
+		{502, `{"error":"spi_bridge progress stream failed"}`},
+		{504, ``},
+	}
+	for _, tc := range cases {
+		clearCredentials(t)
+		t.Setenv(tokenEnv, "t")
+		srv, seen := answeringFlashServer(t, tc.status, tc.body)
+		image := writeImage(t, []byte("x"))
+		var out bytes.Buffer
+		err := cmdFlashAll(&out, flashArgs(srv.URL, image, "--yes", "--slots", "0-3", "--keep-going"))
+		if exitCodeFor(err) != ExitServerError || len(*seen) != 2 || !strings.Contains(out.String(), "unknown") || !strings.Contains(out.String(), "not-tried") {
+			t.Fatalf("%d %s: %v, %d requests\n%s", tc.status, tc.body, err, len(*seen), out.String())
+		}
+	}
+}
+
+func TestFlashAll_AServiceThatIsNotThereIsAPlainFailure(t *testing.T) {
+	clearCredentials(t)
+	t.Setenv(tokenEnv, "t")
+	srv, seen := answeringFlashServer(t, 503, `{"error":"the spi_bridge service is not configured on this Server","available":false}`)
+	var out bytes.Buffer
+	err := cmdFlashAll(&out, flashArgs(srv.URL, writeImage(t, []byte("x")), "--yes", "--slots", "0-2", "--keep-going"))
+	if err == nil || len(*seen) != 3 || strings.Contains(out.String(), "unknown") {
+		t.Fatalf("%v, %d requests\n%s", err, len(*seen), out.String())
+	}
+}
+
+func TestFlashAll_AReportThatCannotBeWrittenSendsNothing(t *testing.T) {
+	clearCredentials(t)
+	t.Setenv(tokenEnv, "t")
+	srv, seen := answeringFlashServer(t, 200, `{"success":true}`)
+	image := writeImage(t, []byte("x"))
+	for _, report := range []string{filepath.Join(t.TempDir(), "no", "such", "r.json"), t.TempDir()} {
+		err := cmdFlashAll(&bytes.Buffer{}, flashArgs(srv.URL, image, "--yes", "--slots", "0-1", "--report", report))
+		if exitCodeFor(err) != ExitConfigError || len(*seen) != 0 {
+			t.Fatalf("%s: %v, %d requests", report, err, len(*seen))
+		}
+	}
+}
+
+func TestFlashAll_AReportThatFailsAtTheEndStillTellsTheOutcome(t *testing.T) {
+	clearCredentials(t)
+	t.Setenv(tokenEnv, "t")
+	report := filepath.Join(t.TempDir(), "r.json")
+	srv, _ := fakeServer(t, func(r *http.Request, rec recorded) (int, string) {
+		_ = os.Mkdir(report, 0o700) // the place of the report is taken while the boards are flashed
+		return 200, `{"success":true,"finalPhase":"done"}`
+	})
+	var out bytes.Buffer
+	err := cmdFlashAll(&out, flashArgs(srv.URL, writeImage(t, []byte("x")), "--yes", "--slots", "0-1", "--report", report))
+	if exitCodeFor(err) != ExitGeneralError || !strings.Contains(out.String(), "2 of 2 slot(s) flashed.") {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+}

@@ -1,9 +1,10 @@
 exit=0
 --stdout--
-USAGE: hydra-cli stop <robot> [--controller-id ID] [--json]
+USAGE: hydra-cli stop <robot>... [--controller-id ID] [--json]
 
-Send the stop command to one robot. The server lets it through even when another account reserved the robot.
-This is a software command, not the emergency stop of the cell.
+Send the stop command to the robots named. The server lets it through even when another account reserved the robot.
+When the robot and the server are clear, the stop is sent even if something else on the line is wrong; what was ignored
+is reported afterwards with exit code 2. This is a software command, not the emergency stop of the cell.
 
 OPTIONS:
     --controller-id ID   the controller id of this program (default: HYDRA_CLI_CONTROLLER_ID, then hydra-cli-<host>)
